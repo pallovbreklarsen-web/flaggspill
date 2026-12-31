@@ -1,6 +1,6 @@
 // Enkel offline-støtte: henter alltid nyeste versjon når du er på nett, ellers lagret kopi.
-const C = "flaggspill-v3";
-const ASSETS = ["./", "./index.html", "./style.css?v=3", "./app.js?v=3", "./data.js?v=3", "./manifest.webmanifest", "./icon-180.png", "./icon-192.png", "./icon-512.png"];
+const C = "flaggspill-v4";
+const ASSETS = ["./", "./index.html", "./style.css?v=4", "./app.js?v=4", "./data.js?v=4", "./manifest.webmanifest", "./icon-180.png", "./icon-192.png", "./icon-512.png"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(C).then(c => c.addAll(ASSETS))); self.skipWaiting(); });
 self.addEventListener("activate", e => { e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x.startsWith("flaggspill") && x !== C).map(x => caches.delete(x))))); self.clients.claim(); });
 self.addEventListener("fetch", e => {

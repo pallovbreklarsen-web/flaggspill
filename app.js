@@ -1,4 +1,4 @@
-const VERSION="Versjon 1.1";
+const VERSION="Versjon 1.2";
 /* flagg som ser (nesten) like ut: vises aldri samtidig, og begge godtas på kartet */
 const TWINS=[["MC","ID"],["RO","TD"]];
 const twin=(a,b)=>TWINS.some(g=>g.includes(a)&&g.includes(b));
@@ -9,34 +9,68 @@ const sample=(a,n)=>shuffle(a).slice(0,n);
 const flagURL=c=>"data:image/svg+xml;charset=utf-8,"+encodeURIComponent(FLAGS[c]);
 const flagImg=(c,cls="")=>`<img class="flagimg ${cls}" src="${flagURL(c)}" alt="" draggable="false">`;
 const store={get(k,d){try{return JSON.parse(localStorage.getItem("flagg-"+k))??d}catch{return d}},set(k,v){try{localStorage.setItem("flagg-"+k,JSON.stringify(v))}catch{}}};
-let level=store.get("level",1), region=store.get("region","eu");
+let level=store.get("level",1), region=store.get("region","world");
 const LEVELS=[[1,"Lett"],[2,"Middels"],[3,"Alle"]];
-const REGIONS={eu:"Europa",as:"Asia",af:"Afrika",na:"Nord-Am.",sa:"Sør-Am.",oc:"Oseania",world:"Verden"};
-const pool=()=>Object.keys(C).filter(c=>C[c].d<=level);
+const REGIONS={world:"Hele verden",eu:"Europa",as:"Asia",af:"Afrika",na:"Nord-Amerika",sa:"Sør-Amerika",oc:"Oseania"};
+/* valgt verdensdel gjelder alle variantene; blir det for få på nivået, tas alle nivåer med */
+const inRegion=c=>C[c]&&(region==="world"||C[c].k===region);
+const pool=()=>{const all=Object.keys(C).filter(inRegion),lv=all.filter(c=>C[c].d<=level);return lv.length<12?all:lv;};
+const buildPool=()=>{const all=Object.keys(RECIPES).filter(inRegion),lv=all.filter(c=>RECIPES[c][0]<=level);return lv.length?lv:all;};
 let timers=[];
 const later=(f,ms)=>timers.push(setTimeout(f,ms));
 
 function header(title,score=""){
   timers.forEach(clearTimeout);timers=[];
-  top_.innerHTML=title?`<button id="back">‹ Meny</button><span class="title">${title}</span><span class="score">${score}</span>`:"";
+  top_.innerHTML=title?`<button id="back" aria-label="Til menyen">‹</button><span class="title">${title}<small>${REGIONS[region]}</small></span><span class="score">${score}</span>`:"";
   if(title) $("#back").onclick=home;
 }
 const setScore=t=>{const e=$(".score",top_);if(e)e.textContent=t;};
+/* ---------- lyd: lages i nettleseren, ingen lydfiler ---------- */
+let soundOn=store.get("sound",true), actx=null;
+const TONES={tap:[[660,0,.05,"sine",.12]],pick:[[440,0,.06,"triangle",.14],[620,.03,.05,"triangle",.1]],
+  drop:[[300,0,.09,"sine",.22],[180,.02,.08,"sine",.16]],
+  ok:[[660,0,.12,"sine",.2],[880,.09,.14,"sine",.2],[1320,.18,.24,"sine",.16]],
+  bad:[[240,0,.16,"triangle",.24],[170,.14,.28,"triangle",.24]]};
+function play(name){
+  if(!soundOn) return;
+  try{
+    actx=actx||new (window.AudioContext||window.webkitAudioContext)();
+    if(actx.state!=="running") actx.resume();
+    const t=actx.currentTime;
+    TONES[name].forEach(([f,at,len,type,vol])=>{
+      const o=actx.createOscillator(),g=actx.createGain();o.type=type;o.frequency.value=f;
+      g.gain.setValueAtTime(.0001,t+at);g.gain.exponentialRampToValueAtTime(vol,t+at+.008);g.gain.exponentialRampToValueAtTime(.0001,t+at+len);
+      o.connect(g);g.connect(actx.destination);o.start(t+at);o.stop(t+at+len+.02);
+    });
+  }catch{}
+}
+/* trykk på knapper; svarknappene har egne rett/galt-lyder */
+document.addEventListener("click",e=>{const b=e.target.closest("button");if(b&&!b.matches(".opt,.chip,#check,#sound"))play("tap");},true);
+/* tydelig rett/galt: stort felt nederst med neste-knapp */
+function feedback(ok,title,detail,label,onNext){
+  $(".result")?.remove();
+  const d=document.createElement("div");d.className="result "+(ok?"ok":"bad");d.setAttribute("role","status");
+  d.innerHTML=`<span class="badge">${ok?"✓":"✕"}</span><span class="txt"><b>${title}</b><small>${detail}</small></span><button id="next">${label}</button>`;
+  app.appendChild(d);$("#next",d).onclick=onNext;play(ok?"ok":"bad");
+}
 
+const svgIcon=p=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${p}</svg>`;
 const MODES=[
-  ["quiz","🏳️","Gjett landet","Ett flagg, fire alternativer",()=>quiz()],
-  ["match","🔗","Koble sammen","Fire flagg og fire land",()=>match()],
-  ["build","🧩","Bygg flagget","Sett sammen delene riktig",()=>build()],
-  ["map","🗺️","Finn på kartet","Plasser flagget på riktig land",()=>mapGame()]];
-const bestKey=id=>id==="map"?`${id}-${region}-${level}`:`${id}-${level}`;
+  ["quiz",svgIcon('<path d="M5 21V4M5 4h13l-2.5 4.5L18 13H5"/>'),"Gjett landet","Ett flagg, fire svar",()=>quiz()],
+  ["match",svgIcon('<path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.7-5.7l-1.6 1.6M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.7 5.7l1.6-1.6"/>'),"Koble sammen","Fire flagg, fire land",()=>match()],
+  ["build",svgIcon('<rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="8" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/><path d="M17 14v6M14 17h6"/>'),"Bygg flagget","Sett sammen delene",()=>build()],
+  ["map",svgIcon('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>'),"Finn på kartet","Plasser flagget",()=>mapGame()]];
+const bestKey=id=>`${id}-${region}-${level}`;
 
 function home(){
   header("");
-  app.innerHTML=`<h1>🏁 Flaggspill</h1>
-  <div class="label">Nivå</div><div class="seg" id="lv">${LEVELS.map(([v,n])=>`<button data-v="${v}" class="${v===level?"on":""}">${n}</button>`).join("")}</div>
-  ${MODES.map(([id,i,n,d])=>{const b=store.get("best",{})[bestKey(id)];return `<button class="mode" data-m="${id}"><span class="ico">${i}</span><span><b>${n}</b><small>${d}</small></span><span class="best">${b?"★ "+b:""}</span></button>`}).join("")}
-  <div class="label">Verdensdel (for kartet)</div><div class="seg" id="rg">${Object.entries(REGIONS).map(([v,n])=>`<button data-v="${v}" class="${v===region?"on":""}">${n}</button>`).join("")}</div>
-  <div class="label" style="text-align:center;margin-top:6px">${VERSION}</div>`;
+  app.innerHTML=`<div class="brand"><h1>Flaggspill</h1><p>${pool().length} flagg · ${REGIONS[region]}</p></div>
+  <div class="label">Verdensdel</div><div class="regions" id="rg">${Object.entries(REGIONS).map(([v,n])=>`<button data-v="${v}" class="${v===region?"on":""}" aria-pressed="${v===region}">${n}</button>`).join("")}</div>
+  <div class="label">Nivå</div><div class="seg" id="lv">${LEVELS.map(([v,n])=>`<button data-v="${v}" class="${v===level?"on":""}" aria-pressed="${v===level}">${n}</button>`).join("")}</div>
+  <div class="label">Velg spill</div>
+  <div class="modes">${MODES.map(([id,i,n,d])=>{const b=store.get("best",{})[bestKey(id)],k=id==="build"?buildPool().length:0;return `<button class="mode" data-m="${id}"><span class="ico">${i}</span><b>${n}</b><small>${id==="build"&&region!=="world"?k+" flagg her":d}</small><span class="best">${b?"Rekord "+b:""}</span></button>`}).join("")}</div>
+  <div class="version"><button id="sound" aria-pressed="${soundOn}">Lyd: ${soundOn?"på":"av"}</button><span>${VERSION}</span></div>`;
+  $("#sound").onclick=()=>{soundOn=!soundOn;store.set("sound",soundOn);play("tap");home();};
   $("#lv").onclick=e=>{const v=e.target.dataset.v;if(v){level=+v;store.set("level",level);home();}};
   $("#rg").onclick=e=>{const v=e.target.dataset.v;if(v){region=v;store.set("region",v);home();}};
   app.querySelectorAll(".mode").forEach(b=>b.onclick=()=>MODES.find(m=>m[0]===b.dataset.m)[4]());
@@ -48,7 +82,7 @@ function finish(id,title,got,max,missed,again){
   const best=store.get("best",{}),k=bestKey(id),prev=best[k],pct=got/max;
   const isNew=!prev||pct>parseInt(prev)/parseInt(prev.split("/")[1]);
   if(isNew&&got){best[k]=got+"/"+max;store.set("best",best);}
-  app.innerHTML=`<div class="end"><div style="font-size:54px">${pct===1?"🏆":pct>=.6?"🎉":"💪"}</div><div class="n">${got}/${max}</div>
+  app.innerHTML=`<div class="end"><div class="label">${pct===1?"Alt riktig!":pct>=.6?"Bra jobbet":"Øvelse gjør mester"}</div><div class="n">${got}/${max}</div>
   <div>${isNew&&got?"Ny rekord!":"Rekord: "+(prev||"–")}</div>
   ${missed.length?`<div class="label">Øv på disse</div><div class="missed">${[...new Set(missed)].map(c=>`<figure>${flagImg(c)}<figcaption>${C[c].n}</figcaption></figure>`).join("")}</div>`:""}
   <button class="big" id="again">Spill igjen</button><button class="big alt" id="menu">Til menyen</button></div>`;
@@ -58,21 +92,21 @@ function finish(id,title,got,max,missed,again){
 /* ---------- 1: fire alternativer ---------- */
 function quiz(){
   const list=sample(pool(),10);let i=0,got=0;const missed=[];
-  header("Gjett landet");
+  header("Gjett landet");delete app.dataset.lock;
   (function next(){
     if(i>=list.length) return finish("quiz","Gjett landet",got,list.length,missed,quiz);
     const c=list[i];setScore(`${i+1}/${list.length} · ${got} riktige`);
     const same=shuffle(pool().filter(x=>x!==c&&!twin(x,c)&&C[x].k===C[c].k));
     const rest=shuffle(pool().filter(x=>x!==c&&!twin(x,c)&&C[x].k!==C[c].k));
     const opts=shuffle([c,...[...same,...rest].slice(0,3)]);
-    app.innerHTML=`${flagImg(c,"hero")}<div class="opts">${opts.map(o=>`<button class="opt" data-c="${o}">${C[o].n}</button>`).join("")}</div><div class="msg"></div>`;
+    app.innerHTML=`${flagImg(c,"hero")}<div class="opts">${opts.map(o=>`<button class="opt" data-c="${o}">${C[o].n}</button>`).join("")}</div>`;
     app.querySelectorAll(".opt").forEach(b=>b.onclick=()=>{
       if(app.dataset.lock) return;app.dataset.lock=1;
       const ok=b.dataset.c===c;b.classList.add(ok?"ok":"bad");
       if(ok)got++;else{missed.push(c);$(`.opt[data-c="${c}"]`).classList.add("ok");}
-      $(".msg").textContent=ok?"Riktig!":"Feil – det var "+C[c].n;
+      app.querySelectorAll(".opt").forEach(o=>{if(!o.classList.contains("ok")&&!o.classList.contains("bad"))o.classList.add("dim");});
+      feedback(ok,ok?"Riktig!":"Feil",ok?C[c].n:"Riktig svar: "+C[c].n,i+1<list.length?"Neste":"Resultat",()=>{delete app.dataset.lock;i++;next();});
       setScore(`${i+1}/${list.length} · ${got} riktige`);
-      later(()=>{delete app.dataset.lock;i++;next();},ok?800:1700);
     });
     delete app.dataset.lock;
   })();
@@ -84,7 +118,7 @@ function draggable(el,{ghost,onTap,onDrop}){
     e.preventDefault();el.setPointerCapture(e.pointerId);
     const x0=e.clientX,y0=e.clientY;let g=null;
     const move=ev=>{
-      if(!g&&Math.hypot(ev.clientX-x0,ev.clientY-y0)>8){g=ghost();document.body.appendChild(g);}
+      if(!g&&Math.hypot(ev.clientX-x0,ev.clientY-y0)>8){play("pick");g=ghost();document.body.appendChild(g);}
       if(g){g.style.left=ev.clientX+"px";g.style.top=ev.clientY+"px";}
     };
     const end=ev=>{
@@ -98,7 +132,7 @@ function draggable(el,{ghost,onTap,onDrop}){
 
 /* ---------- 2: koble fire ---------- */
 function match(){
-  const ROUNDS=3;let r=0,got=0;const missed=[],used=new Set();
+  const ROUNDS=Math.min(3,pool().length/4|0);let r=0,got=0;const missed=[],used=new Set();
   header("Koble sammen");
   (function next(){
     if(r>=ROUNDS) return finish("match","Koble sammen",got,ROUNDS*4,missed,match);
@@ -117,25 +151,25 @@ function match(){
     }
     function assign(name,slot){
       for(const k in put) if(put[k]===name) delete put[k];
-      put[slot.dataset.c]=name;selChip=selSlot=null;paint();
+      put[slot.dataset.c]=name;selChip=selSlot=null;paint();play("drop");
     }
     chips.forEach(ch=>draggable(ch,{
       ghost:()=>{const g=document.createElement("div");g.className="ghost";g.textContent=ch.textContent;return g;},
       onDrop:(x,y)=>{const s=document.elementFromPoint(x,y)?.closest(".slot");if(s&&!done)assign(ch.dataset.c,s);},
-      onTap:()=>{if(done)return;if(selSlot)assign(ch.dataset.c,selSlot);else{selChip=selChip===ch?null:ch;paint();}}}));
+      onTap:()=>{if(done)return;if(selSlot)assign(ch.dataset.c,selSlot);else{play("tap");selChip=selChip===ch?null:ch;paint();}}}));
     slots.forEach(s=>s.onclick=()=>{
       if(done)return;
       if(selChip)assign(selChip.dataset.c,s);
-      else if(put[s.dataset.c]){delete put[s.dataset.c];paint();}
-      else{selSlot=selSlot===s?null:s;paint();}
+      else if(put[s.dataset.c]){delete put[s.dataset.c];paint();play("pick");}
+      else{selSlot=selSlot===s?null:s;paint();play("tap");}
     });
     $("#check").onclick=()=>{
-      if(done){r++;return next();}
       done=true;
       slots.forEach(s=>{const c=s.dataset.c,ok=put[c]===c;s.classList.add(ok?"ok":"bad");
         if(ok)got++;else{missed.push(c);$(".drop",s).textContent="Riktig: "+C[c].n;}});
       setScore(`Runde ${r+1}/${ROUNDS} · ${got} riktige`);
-      $("#check").textContent=r+1<ROUNDS?"Neste runde":"Se resultat";
+      const n=four.filter(c=>put[c]===c).length;$("#check").remove();$(".chips").remove();
+      feedback(n===4,n===4?"Alle riktige!":n+" av 4 riktige",n===4?"Godt jobbet":"Riktig land står på de røde",r+1<ROUNDS?"Neste":"Resultat",()=>{r++;next();});
     };
   })();
 }
@@ -268,7 +302,7 @@ function grade(parts,placed){
 }
 
 function build(){
-  const list=sample(Object.keys(RECIPES).filter(c=>RECIPES[c][0]<=level),5);let i=0,got=0;const missed=[];
+  const list=sample(buildPool(),5);let i=0,got=0;const missed=[];
   header("Bygg flagget");
   (function next(){
     if(i>=list.length) return finish("build","Bygg flagget",got,list.length,missed,build);
@@ -286,7 +320,7 @@ function build(){
     const drop=(p,x,y)=>{
       const s=toSvg(x,y);if(!s.in||done)return;
       const q=place(p,Math.max(0,Math.min(300,s.x)),Math.max(0,Math.min(200,s.y)));
-      placed=placed.filter(o=>!(q.t==="bg"&&o.t==="bg"));placed.push(q);draw();
+      placed=placed.filter(o=>!(q.t==="bg"&&o.t==="bg"));placed.push(q);draw();play("drop");
     };
     app.querySelectorAll(".piece").forEach(el=>{
       const p=tray[+el.dataset.i];
@@ -313,7 +347,7 @@ function build(){
         if(q.t==="salt")return Math.abs(Math.abs(s.y-100)-Math.abs(s.x-150)*2/3)<=q.a*.7;
         return Math.hypot(s.x-q.x,s.y-q.y)<=q.a;});
       if(!hit)return;
-      board.setPointerCapture(e.pointerId);
+      board.setPointerCapture(e.pointerId);play("pick");
       const dx=hit.x-s.x,dy=hit.y-s.y;let cur=hit,moved=false;
       board.onpointermove=ev=>{
         const t=toSvg(ev.clientX,ev.clientY);
@@ -324,21 +358,20 @@ function build(){
       board.onpointerup=board.onpointercancel=ev=>{
         board.onpointermove=board.onpointerup=board.onpointercancel=null;board.style.opacity=1;
         if(!toSvg(ev.clientX,ev.clientY).in){placed.splice(placed.indexOf(cur),1);draw();}
+        if(moved)play("drop");
       };
     };
     $("#clear").onclick=()=>{if(!done){placed=[];draw();}};
     $("#check").onclick=()=>{
-      if(done){i++;return next();}
       if(!placed.length){$(".msg").textContent="Legg inn minst én del først";return;}
       done=true;const g=grade(parts,placed);
       if(g.perfect)got++;else missed.push(c);
       const why=[g.ok+" av "+parts.length+" deler riktig"];
       if(g.close)why.push(g.close+" på feil plass");
       if(g.extra)why.push(g.extra+" som ikke hører hjemme");
-      $(".msg").textContent=g.perfect?"Helt riktig! 🎉":why.join(" · ");
       $(".tray").outerHTML=`<div class="facit"><span>Fasit:</span>${flagImg(c)}</div>`;
-      $("#clear").style.display="none";
-      $("#check").textContent=i+1<list.length?"Neste flagg":"Se resultat";
+      $(".row").remove();$(".msg").remove();board.classList.add(g.perfect?"ok":"bad");
+      feedback(g.perfect,g.perfect?"Helt riktig!":"Ikke helt",g.perfect?C[c].n:why.join(" · "),i+1<list.length?"Neste":"Resultat",()=>{i++;next();});
       setScore(`${i+1}/${list.length} · ${got} riktige`);
     };
   })();
@@ -348,15 +381,12 @@ function build(){
 /* vindu: lengdegrad vest, breddegrad nord, lengdegrad øst, breddegrad sør; midtbredde */
 const VIEW={eu:[-32,71,45,34,52],as:[26,56,147,-11,28],af:[-27,38,72,-50,0],na:[-135,76,-20,7,40],sa:[-83,14,-33,-57,15],oc:[110,22,235,-48,15],world:[-170,80,190,-84,0]};
 function mapGame(){
-  const inRegion=c=>C[c]&&(region==="world"||C[c].k===region);
-  let cand=pool().filter(inRegion);
-  if(cand.length<6) cand=Object.keys(C).filter(inRegion);
-  const list=sample(cand,10);let i=0,got=0;const missed=[];
-  const title="Kart: "+REGIONS[region];
+  const list=sample(pool(),10);let i=0,got=0;const missed=[];
+  const title="Finn på kartet";
   header(title);
   app.innerHTML=`<div class="flagbar"><img class="flagimg" id="qf" alt="" draggable="false"><div class="msg"></div><button id="hint">Hint</button></div>
     <div class="mapwrap"><svg preserveAspectRatio="xMidYMid meet"><g></g></svg><div class="zoom"><button data-z="0.6">+</button><button data-z="1.67">−</button></div></div>
-    <button class="big" id="next" style="visibility:hidden">Neste</button>`;
+    <div class="foot"></div>`;
   const svg=$(".mapwrap svg"),g=$("g",svg);
   const [w,n,e,s,lat]=VIEW[region],k=region==="world"?.85:Math.cos(lat*Math.PI/180);
   g.setAttribute("transform",`scale(${k} 1)`);
@@ -411,19 +441,22 @@ function mapGame(){
   function pick(x,y){
     if(done)return;const chosen=find(x,y);if(!chosen)return;
     const c=list[i];done=true;
-    if(chosen===c||PARENT[chosen]===c||twin(chosen,c)){got++;mark(c,"ok");$(".msg").textContent="Riktig! "+C[c].n;}
+    if(chosen===c||PARENT[chosen]===c||twin(chosen,c)){got++;mark(c,"ok");verdict(true,"Riktig!",C[c].n);}
     else{
       missed.push(c);mark(chosen,"bad");mark(c,"ok");
       /* et land med regioner oppå: marker regionene også */
       for(const k in PARENT) if(PARENT[k]===c) mark(k,"ok");
-      $(".msg").textContent=`Det var ${C[chosen].n}. ${C[c].n} er grønt.`;
+      verdict(false,"Feil",`Du valgte ${C[chosen].n}. ${C[c].n} er grønt.`);
       /* sørg for at fasiten er synlig */
       const [cx,cy]=MAP[c].c,px=lon(cx)*k;
       if(px<vb.x||px>vb.x+vb.w||cy<vb.y||cy>vb.y+vb.h){vb.x=px-vb.w/2;vb.y=cy-vb.h/2;apply();}
     }
     setScore(`${i+1}/${list.length} · ${got} riktige`);
-    $("#next").style.visibility="visible";
-    $("#next").textContent=i+1<list.length?"Neste":"Se resultat";
+  }
+  function verdict(ok,t,d){
+    $(".foot").remove();$(".msg").textContent="";$("#hint").style.display="none";
+    feedback(ok,t,d,i+1<list.length?"Neste":"Resultat",()=>{i++;if(i>=list.length)finish("map",title,got,list.length,missed,mapGame);else show();});
+    apply();
   }
   const qf=$("#qf");
   draggable(qf,{ghost:()=>{const d=document.createElement("div");d.className="ghost flag";d.style.transform="translate(-50%,-100%)";d.innerHTML=flagImg(list[i]);return d;},
@@ -434,11 +467,11 @@ function mapGame(){
     for(const k in MAP) if(MAP[k].over) g.querySelectorAll(`[data-c="${k}"]`).forEach(el=>g.appendChild(el));
     g.querySelectorAll("ellipse").forEach(el=>g.appendChild(el));
     qf.src=flagURL(list[i]);$(".msg").textContent="Trykk på landet";
-    $("#next").style.visibility="hidden";$("#hint").style.display="";
+    $(".result")?.remove();if(!$(".foot")){const f=document.createElement("div");f.className="foot";app.appendChild(f);}
+    $("#hint").style.display="";apply();
     setScore(`${i+1}/${list.length} · ${got} riktige`);
   }
   $("#hint").onclick=()=>{if(!done){$(".msg").textContent=C[list[i]].n;$("#hint").style.display="none";}};
-  $("#next").onclick=()=>{i++;if(i>=list.length)finish("map",title,got,list.length,missed,mapGame);else show();};
   show();
 }
 home();
